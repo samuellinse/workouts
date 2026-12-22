@@ -1,6 +1,6 @@
 // Hält die App offline verfügbar. Bei jeder Veröffentlichung VERSION erhöhen,
 // dann laden geöffnete Apps die neue Fassung von selbst.
-const VERSION = '1';
+const VERSION = '2';
 const CACHE = `workouts-${VERSION}`;
 const FILES = ['./', 'style.css', 'app.js', 'ui.js', 'store.js', 'sync.js', 'timer.js', 'videos.js', 'data.js', 'icon-180.png', 'icon-512.png'];
 

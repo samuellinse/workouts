@@ -58,7 +58,10 @@ function elapsedText(seconds) {
   return s < 3600 ? `${Math.floor(s / 60)}:${twoDigits(s % 60)}` : `${Math.floor(s / 3600)}:${twoDigits(Math.floor(s / 60) % 60)}:${twoDigits(s % 60)}`;
 }
 const rangeText = exercise => exercise.upper ? `${exercise.amount}–${exercise.upper}` : `${exercise.amount}`;
-const amountText = exercise => `${exercise.sets} × ${rangeText(exercise)}${exercise.unit === 'seconds' ? ' s' : ''}`;
+const amountText = (exercise, circuit) => circuit
+  ? `${rangeText(exercise)} ${exercise.unit === 'seconds' ? 's' : 'Wdh.'}`
+  : `${exercise.sets} × ${rangeText(exercise)}${exercise.unit === 'seconds' ? ' s' : ''}`;
+const roundText = (workout, circuit) => `Runde ${store.roundOf(workout, circuit) + 1} von ${circuit.rounds}`;
 const unitName = exercise => exercise.unit === 'seconds' ? 'Sekunden' : 'Wiederholungen';
 const formatDate = (date, options) => new Intl.DateTimeFormat('de-DE', options).format(date);
 
@@ -72,7 +75,7 @@ function upcomingDay(date) {
 }
 function workoutStatus(workout) {
   const count = workout.exercises.length;
-  if (store.hasProgress(workout)) return `${store.doneCount(workout)} von ${count} erledigt`;
+  if (store.hasProgress(workout)) return `${store.doneCount(workout)} von ${store.totalCount(workout)} erledigt`;
   const { completions, lastDuration } = store.progressOf(workout);
   if (!completions.length) return count === 1 ? '1 Übung' : `${count} Übungen`;
   return `Zuletzt ${pastDay(completions.at(-1))}${lastDuration ? `, ${Math.max(1, Math.round(lastDuration / 60))} Min.` : ''}`;
@@ -96,7 +99,7 @@ function weekStrip() {
 }
 
 function progressRing(workout) {
-  const total = workout.exercises.length;
+  const total = store.totalCount(workout);
   const share = total ? store.doneCount(workout) / total : 0;
   const ring = extra => svg('circle', { cx: 22, cy: 22, r: 19.5, pathLength: 100, class: extra });
   const value = ring('value');
@@ -111,17 +114,17 @@ const handle = (name, move) => h('button', {
 }, icon('handle'));
 
 /** Liste, deren Zeilen sich verschieben und im Bearbeiten-Modus löschen lassen. */
-function editableRows(items, buildRow, onDelete) {
+function editableRows(items, buildRow, onDelete, onMove = (from, to) => moveItem(items, from, to)) {
   const container = h('div', { class: `rows ${editing ? 'editing' : ''}` }, items.map((item, index) =>
-    h('div', { class: 'row', 'data-id': item.id },
+    item.circuit?.id ? h('div', { class: 'row group', 'data-id': item.id }, buildRow(item, index)) : h('div', { class: 'row', 'data-id': item.id },
       editing && h('button', { type: 'button', class: 'delete', 'aria-label': `${item.name} löschen`, onclick: () => onDelete(item) }, icon('minus')),
       buildRow(item),
       editing && handle(item.name, step => {
         if (!items[index + step]) return;
-        moveItem(items, index, index + step);
+        onMove(index, index + step);
         commit();
       }))));
-  if (!store.isReadOnly()) sortable(container, (from, to) => { moveItem(items, from, to); commit(); });
+  if (!store.isReadOnly()) sortable(container, (from, to) => { onMove(from, to); commit(); });
   return container;
 }
 
@@ -265,10 +268,102 @@ function media(exercise, isLarge) {
 
 function checkButton(workout, exercise) {
   const done = store.isDone(workout, exercise);
+  const circuit = store.circuitOf(workout, exercise);
   return h('button', {
-    type: 'button', class: 'check', role: 'checkbox', 'aria-checked': String(done), 'aria-label': `${exercise.name} erledigt`,
-    onclick: () => { store.toggleDone(workout, exercise); render(); },
+    type: 'button', class: 'check', role: 'checkbox', 'aria-checked': String(done), 'aria-label': `${exercise.name}${circuit ? `, Runde ${store.roundOf(workout, circuit) + 1}` : ''} erledigt`,
+    onclick: () => {
+      store.toggleDone(workout, exercise);
+      render();
+      if (circuit && !done) setTimeout(() => finishRound(workout.id, circuit.id), 550);
+    },
   }, h('span', {}, icon('check')));
+}
+
+/** Startet die nächste Runde, sobald alle Übungen des Zirkels abgehakt sind. Das letzte Häkchen bleibt kurz sichtbar. */
+function finishRound(workoutId, circuitId) {
+  const workout = store.workoutById(workoutId);
+  const circuit = workout && store.circuitById(workout, circuitId);
+  if (!circuit || !store.isRoundFull(workout, circuit)) return;
+  const round = store.roundOf(workout, circuit);
+  if (round + 1 >= circuit.rounds) return;
+  store.setRound(workout, circuit, round + 1);
+  if (route.view !== 'workout') return;
+  render();
+  document.querySelector(`[data-id="${CSS.escape(circuitId)}"] .rounds`)?.classList.add('next-round');
+}
+
+// MARK: Zirkel
+
+function circuitBlock(workout, { circuit, exercises }, exerciseRow, onDelete, move) {
+  const current = store.roundOf(workout, circuit);
+  const full = store.isRoundFull(workout, circuit);
+  return h('div', { class: 'circuit', role: 'group', 'aria-label': circuit.name },
+    h('div', { class: 'circuit-head' }, icon('circuit'),
+      h('span', { class: 'row-text' }, h('strong', {}, circuit.name), h('span', { class: 'secondary', role: 'status' }, full && current + 1 === circuit.rounds ? 'Alle Runden geschafft' : roundText(workout, circuit))),
+      !store.isReadOnly() && iconButton('pencil', `${circuit.name} bearbeiten`, () => circuitEditor(workout, circuit), 'plain'),
+      editing && handle(circuit.name, move)),
+    !editing && h('div', { class: 'rounds' }, Array.from({ length: circuit.rounds }, (_, index) => {
+      const done = index < current || (index === current && full);
+      return h('button', {
+        type: 'button', class: done ? 'done' : '', 'aria-label': `Runde ${index + 1}${done ? ', geschafft' : ''}`, 'aria-current': index === current && 'step',
+        onclick: () => { store.setRound(workout, circuit, index); render(); },
+      }, h('span', {}, done ? icon('check') : index + 1));
+    })),
+    editableRows(exercises, exerciseRow, onDelete, (from, to) => {
+      const blocks = store.blocksOf(workout);
+      moveItem(blocks.find(block => block.id === circuit.id).exercises, from, to);
+      store.setBlocks(workout, blocks);
+    }));
+}
+
+function nextCircuitName(workout) {
+  const names = new Set(workout.circuits?.map(circuit => circuit.name));
+  let number = 1;
+  while (names.has(`Zirkel ${number}`)) number++;
+  return `Zirkel ${number}`;
+}
+
+function circuitEditor(workout, circuit) {
+  const draft = { name: circuit?.name ?? nextCircuitName(workout), rounds: circuit?.rounds ?? 3 };
+  const chosen = new Set(circuit && store.membersOf(workout, circuit).map(exercise => exercise.id));
+  // Der Plan kann sich beim Abgleich geändert haben, deshalb hier alles neu nachschlagen.
+  const apply = change => {
+    const target = store.workoutById(workout.id);
+    if (!target) return;
+    change(target);
+    store.setBlocks(target);
+    commit();
+  };
+  const save = () => apply(target => {
+    target.circuits ??= [];
+    let entry = circuit && store.circuitById(target, circuit.id);
+    if (!entry) target.circuits.push(entry = { id: store.uid() });
+    Object.assign(entry, { name: draft.name.trim(), rounds: draft.rounds });
+    target.exercises.forEach(exercise => {
+      if (chosen.has(exercise.id)) exercise.circuit = entry.id;
+      else if (exercise.circuit === entry.id) exercise.circuit = null;
+    });
+  });
+  const pick = exercise => {
+    const other = store.circuitOf(workout, exercise);
+    const button = h('button', { type: 'button', class: 'field pick', role: 'checkbox', 'aria-checked': String(chosen.has(exercise.id)), onclick: () => {
+      if (!chosen.delete(exercise.id)) chosen.add(exercise.id);
+      button.setAttribute('aria-checked', String(chosen.has(exercise.id)));
+    } }, h('span', {}, exercise.name), other && other.id !== circuit?.id && h('small', { class: 'secondary' }, other.name), h('span', { class: 'check' }, h('span', {}, icon('check'))));
+    return button;
+  };
+  sheet({
+    title: circuit ? 'Zirkel bearbeiten' : 'Neuer Zirkel', tint: workout.tint, onSave: save,
+    canSave: () => draft.name.trim() !== '' && chosen.size > 1,
+  }, close => [
+    section('Name', textInput(draft, 'name', 'Name des Zirkels')),
+    section('Umfang', h('div', { class: 'amounts' }, numberRow('Runden', () => draft.rounds, value => { draft.rounds = clamp(value, store.MAX_ROUNDS); }, () => 1)), 'Eine Runde heißt: jede Übung einmal nacheinander.'),
+    section('Übungen', workout.exercises.map(pick), 'Wähle mindestens zwei. Die Reihenfolge änderst du danach im Workout durch Halten und Ziehen.'),
+    circuit && section(null, h('button', { type: 'button', class: 'action destructive', onclick: () => {
+      apply(target => target.exercises.forEach(exercise => { if (exercise.circuit === circuit.id) exercise.circuit = null; }));
+      close();
+    } }, 'Zirkel auflösen'), 'Die Übungen bleiben im Workout.'),
+  ]);
 }
 
 const navigationBar = (title, subtitle, trailing) => h('div', { class: 'toolbar nav' },
@@ -284,23 +379,34 @@ function workoutView() {
     !readOnly && { title: 'Workout bearbeiten', icon: 'pencil', action: () => workoutEditor(workout) },
     { title: 'Von vorn beginnen', icon: 'reset', disabled: !store.hasProgress(workout), action: () => { store.resetProgress(workout); rest.resetTimer(); render(); } },
   ]));
-  const rows = editableRows(workout.exercises, exercise => [
+  const blocks = store.blocksOf(workout);
+  const moveBlock = (from, to) => { moveItem(blocks, from, to); store.setBlocks(workout, blocks); };
+  const exerciseRow = exercise => [
     h('button', { type: 'button', class: `row-main ${store.isDone(workout, exercise) ? 'done' : ''}`, onclick: () => open({ view: 'exercise', workout: workout.id, exercise: exercise.id }) },
       media(exercise),
-      h('span', { class: 'row-text' }, h('strong', {}, exercise.name), h('span', { class: 'amount' }, amountText(exercise)), exercise.note && h('span', { class: 'note' }, exercise.note))),
+      h('span', { class: 'row-text' }, h('strong', {}, exercise.name), h('span', { class: 'amount' }, amountText(exercise, store.circuitOf(workout, exercise))), exercise.note && h('span', { class: 'note' }, exercise.note))),
     !editing && checkButton(workout, exercise),
-  ], async exercise => {
+  ];
+  const deleteExercise = async exercise => {
     if (!await confirmDialog(`„${exercise.name}“ löschen?`, exercise.video && 'Dein Video zu dieser Übung wird auch gelöscht.', 'Löschen')) return;
     workout.exercises = workout.exercises.filter(e => e.id !== exercise.id);
+    store.setBlocks(workout);
     commit();
-  });
+  };
+  const rows = editableRows(blocks.map(block => block.circuit ? block : block.exercises[0]),
+    (item, index) => store.circuitById(workout, item.id) ? circuitBlock(workout, item, exerciseRow, deleteExercise, step => {
+      if (!blocks[index + step]) return;
+      moveBlock(index, index + step);
+      commit();
+    }) : exerciseRow(item), deleteExercise, moveBlock);
   return h('main', { class: `page t-${workout.tint}` },
     h('div', { class: 'top' },
-      navigationBar(workout.name, `${store.doneCount(workout)} von ${workout.exercises.length} erledigt`,
+      navigationBar(workout.name, `${store.doneCount(workout)} von ${store.totalCount(workout)} erledigt`,
         editing ? iconButton('check', 'Fertig', () => { editing = false; render(); }, 'prominent') : more),
       timerBar(workout)),
     h('section', {}, h('h2', {}, 'Übungen'), h('div', { class: 'card' }, rows,
-      !readOnly && h('button', { type: 'button', class: 'action', onclick: () => exerciseEditor(workout, store.newExercise(), true) }, icon('plus'), 'Übung hinzufügen'))),
+      !readOnly && h('button', { type: 'button', class: 'action', onclick: () => exerciseEditor(workout, store.newExercise(), true) }, icon('plus'), 'Übung hinzufügen'),
+      !readOnly && workout.exercises.length > 1 && h('button', { type: 'button', class: 'action', onclick: () => circuitEditor(workout) }, icon('circuit'), 'Zirkel erstellen'))),
     h('button', { type: 'button', class: 'complete', disabled: !store.hasProgress(workout), onclick: () => { store.complete(workout); rest.resetTimer(); history.back(); } }, 'Workout abschließen'),
     [workout.info, workout.hints].filter(Boolean).map(text => h('p', { class: 'footer' }, text)));
 }
@@ -326,10 +432,12 @@ function numberRow(title, get, set, step, base) {
 const redrawAmounts = input => input.closest('.amounts')?.querySelectorAll('input').forEach(other => other.redraw?.());
 
 const clamp = (value, max) => Math.min(Math.max(value, 1), max);
-function amountFields(exercise, onChange) {
+function amountFields(exercise, onChange, circuit) {
   const step = () => exercise.unit === 'seconds' ? 5 : 1;
   return h('div', { class: 'amounts' },
-    numberRow('Sätze', () => exercise.sets, value => { exercise.sets = clamp(value, 99); onChange(); }, () => 1),
+    circuit
+      ? numberRow('Runden', () => circuit.rounds, value => { circuit.rounds = clamp(value, store.MAX_ROUNDS); onChange(); }, () => 1)
+      : numberRow('Sätze', () => exercise.sets, value => { exercise.sets = clamp(value, 99); onChange(); }, () => 1),
     numberRow(unitName(exercise), () => exercise.amount, value => {
       exercise.amount = clamp(value, 999);
       if (exercise.upper <= exercise.amount) exercise.upper = null;
@@ -341,6 +449,7 @@ function amountFields(exercise, onChange) {
 function exerciseView() {
   const workout = store.workoutById(route.workout);
   const exercise = store.exerciseById(workout, route.exercise);
+  const circuit = store.circuitOf(workout, exercise);
   const readOnly = store.isReadOnly();
   const timerRow = h('button', { type: 'button', class: 'action', onclick: () => {
     rest.setDuration(exercise.upper ?? exercise.amount);
@@ -352,16 +461,17 @@ function exerciseView() {
   drawTimerRow();
   return h('main', { class: `page t-${workout.tint}` },
     h('div', { class: 'top' },
-      navigationBar(exercise.name, null, !readOnly && iconButton('pencil', 'Übung bearbeiten', () => exerciseEditor(workout, exercise))),
+      navigationBar(exercise.name, circuit && `${circuit.name}, ${roundText(workout, circuit)}`, !readOnly && iconButton('pencil', 'Übung bearbeiten', () => exerciseEditor(workout, exercise))),
       timerBar(workout)),
     h('div', { class: 'card media-card' }, media(exercise, true)),
     !readOnly && videoControls(exercise),
     (exercise.instructions || exercise.tip) && section('Ausführung', [
       exercise.instructions && h('p', { class: 'text' }, exercise.instructions), exercise.tip && h('p', { class: 'text secondary' }, exercise.tip)]),
     section('Umfang', readOnly
-      ? [h('div', { class: 'field' }, h('span', {}, 'Sätze'), h('span', { class: 'secondary' }, exercise.sets)),
+      ? [h('div', { class: 'field' }, h('span', {}, circuit ? 'Runden' : 'Sätze'), h('span', { class: 'secondary' }, circuit ? circuit.rounds : exercise.sets)),
         h('div', { class: 'field' }, h('span', {}, unitName(exercise)), h('span', { class: 'secondary' }, rangeText(exercise)))]
-      : amountFields(exercise, () => { store.savePlan(); drawTimerRow(); }), exercise.note),
+      : amountFields(exercise, () => { store.savePlan(); drawTimerRow(); }, circuit),
+    [exercise.note, circuit && !readOnly && `Die Runden gelten für alle Übungen in „${circuit.name}“.`].filter(Boolean).join('\n')),
     exercise.unit === 'seconds' && h('div', { class: 'card' }, timerRow));
 }
 
@@ -447,25 +557,33 @@ function workoutEditor(workout, isNew) {
 function exerciseEditor(workout, exercise, isNew) {
   const draft = structuredClone(exercise);
   const amounts = h('div');
-  const drawAmounts = () => amounts.replaceChildren(amountFields(draft, () => {}));
+  const circuits = structuredClone(workout.circuits ?? []);
+  const circuitSelect = h('select', { onchange: () => { draft.circuit = circuitSelect.value || null; drawAmounts(); } },
+    h('option', { value: '' }, 'Keiner'), circuits.map(circuit => h('option', { value: circuit.id }, circuit.name)));
+  const drawAmounts = () => amounts.replaceChildren(amountFields(draft, () => {}, circuits.find(circuit => circuit.id === draft.circuit)));
   drawAmounts();
   const unit = h('select', { onchange: () => { draft.unit = unit.value; drawAmounts(); } }, h('option', { value: 'reps' }, 'Wiederholungen'), h('option', { value: 'seconds' }, 'Sekunden'));
   unit.value = draft.unit;
+  circuitSelect.value = draft.circuit ?? '';
   sheet({
     title: isNew ? 'Neue Übung' : 'Übung bearbeiten', tint: workout.tint, canSave: () => draft.name.trim() !== '',
     onSave: () => {
-      const list = store.workoutById(workout.id)?.exercises;
-      if (!list) return;
-      const { name, unit, sets, amount, upper, note, instructions, tip } = draft;
+      const owner = store.workoutById(workout.id);
+      if (!owner) return;
+      const list = owner.exercises;
+      const { name, unit, sets, amount, upper, note, instructions, tip, circuit = null } = draft;
       const target = isNew ? draft : list.find(e => e.id === exercise.id);
       if (!target) return;
-      Object.assign(target, { name: name.trim(), unit, sets, amount, upper, note, instructions, tip });
+      Object.assign(target, { name: name.trim(), unit, sets, amount, upper, note, instructions, tip, circuit });
       if (isNew) list.push(draft);
+      const edited = circuits.find(entry => entry.id === circuit);
+      if (edited && store.circuitById(owner, circuit)) store.circuitById(owner, circuit).rounds = edited.rounds;
+      store.setBlocks(owner);
       commit();
     },
   }, () => [
     section('Name', textInput(draft, 'name', 'Name der Übung')),
-    section('Umfang', [field('Einheit', unit), amounts, textInput(draft, 'note', 'Zusatz, z. B. je Seite')]),
+    section('Umfang', [circuits.length > 0 && field('Zirkel', circuitSelect), field('Einheit', unit), amounts, textInput(draft, 'note', 'Zusatz, z. B. je Seite')]),
     section('Ausführung', [textInput(draft, 'instructions', 'Beschreibung', true), textInput(draft, 'tip', 'Leichter oder schwerer', true)]),
   ]);
 }

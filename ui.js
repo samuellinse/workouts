@@ -32,6 +32,7 @@ const icons = {
   calendar: ['M5 6h14v13.5H5zM5 10h14M8.5 3.5V7M15.5 3.5V7'],
   reset: ['M5 12a7 7 0 1 0 2.2-5.1M5 4.5v4h4'],
   updown: ['M8 10l4-4 4 4M8 14l4 4 4-4'], order: ['M8 5v14M4.5 15.5 8 19l3.5-3.5M16 19V5M12.5 8.5 16 5l3.5 3.5'],
+  circuit: ['M5 11a7 7 0 0 1 12.2-4.2L19 8.6M19 4.4v4.2h-4.2M19 13a7 7 0 0 1-12.2 4.2L5 15.4M5 19.6v-4.2h4.2'],
   handle: ['M5 9h14M5 15h14'], trash: ['M5 7h14M9.5 7V4.5h5V7M7 7l.8 12.5h8.4L17 7'],
   video: ['M3.5 7h11v10h-11zM14.5 11l6-3.5v9l-6-3.5'], timer: ['M12 20.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15zM12 13V9M9.5 2.8h5'],
   share: ['M12 15V3.5M8 7l4-3.5L16 7M7 11H5.5v9.5h13V11H17'], receive: ['M12 3.5V15M8 11.5l4 3.5 4-3.5M7 8H5.5v12.5h13V8H17'],
@@ -108,9 +109,10 @@ export function sortable(container, onMove) {
   container.addEventListener('contextmenu', event => { if (event.target.closest('[data-id]')) event.preventDefault(); });
   container.addEventListener('pointerdown', event => {
     const row = event.target.closest('[data-id]');
-    if (!row || drag || event.button || !event.isPrimary) return;
+    // Zeilen eines Zirkels gehören zu ihrer eigenen Liste, der Zirkel selbst bewegt sich an seinem Kopf.
+    if (!row || row.parentElement !== container || drag || event.button || !event.isPrimary) return;
     const isHandle = event.target.closest('.handle');
-    if (!isHandle && event.target.closest('.check, .delete')) return;
+    if (!isHandle && event.target.closest('.check, .delete, .rounds, .round')) return;
     drag = { row, startX: event.clientX, startY: event.clientY, y: event.clientY, id: event.pointerId, active: false };
     if (isHandle) begin(); else drag.press = setTimeout(begin, 380);
     addEventListener('pointermove', move);

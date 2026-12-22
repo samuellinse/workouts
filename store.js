@@ -38,11 +38,36 @@ export const videoList = () => plan.workouts.flatMap(w => w.exercises).map(e => 
 
 export const newExercise = () => ({
   id: uid(), name: '', instructions: '', tip: '', sets: 3, amount: 10, upper: null,
-  unit: 'reps', note: '', figure: null, video: null,
+  unit: 'reps', note: '', figure: null, video: null, circuit: null,
 });
 export const newWorkout = () => ({
-  id: uid(), name: '', tint: 'orange', weekdays: [], info: '', hints: '', exercises: [],
+  id: uid(), name: '', tint: 'orange', weekdays: [], info: '', hints: '', exercises: [], circuits: [],
 });
+
+// MARK: Zirkel. Die Übungen bleiben eine einfache Liste und verweisen mit `circuit` auf ihren Zirkel.
+
+export const MAX_ROUNDS = 10;
+export const circuitById = (workout, id) => (id && workout.circuits?.find(circuit => circuit.id === id)) || null;
+export const circuitOf = (workout, exercise) => circuitById(workout, exercise.circuit);
+export const membersOf = (workout, circuit) => workout.exercises.filter(exercise => exercise.circuit === circuit.id);
+
+/** Einzelne Übungen und ganze Zirkel in der Reihenfolge des Workouts. */
+export function blocksOf(workout) {
+  const seen = new Set();
+  return workout.exercises.flatMap(exercise => {
+    const circuit = circuitOf(workout, exercise);
+    if (!circuit) return [{ id: exercise.id, exercises: [exercise] }];
+    if (seen.has(circuit.id)) return [];
+    seen.add(circuit.id);
+    return [{ id: circuit.id, circuit, exercises: membersOf(workout, circuit) }];
+  });
+}
+/** Übernimmt die Blöcke als neue Reihenfolge. Leere Zirkel fallen dabei weg. */
+export function setBlocks(workout, blocks = blocksOf(workout)) {
+  workout.exercises = blocks.flatMap(block => block.exercises);
+  workout.circuits = blocks.filter(block => block.circuit && block.exercises.length).map(block => block.circuit);
+  workout.exercises.forEach(exercise => { if (!circuitOf(workout, exercise)) exercise.circuit = null; });
+}
 
 // MARK: Fortschritt
 
@@ -50,7 +75,27 @@ export function progressOf(workout) {
   return progress[workout.id] ??= { done: [], elapsed: 0, runningSince: null, lastDuration: null, completions: [] };
 }
 export const isDone = (workout, exercise) => progressOf(workout).done.includes(exercise.id);
-export const doneCount = workout => workout.exercises.filter(exercise => isDone(workout, exercise)).length;
+/** Im Zirkel zählt jede Runde einzeln. */
+export const totalCount = workout => workout.exercises.reduce((sum, exercise) => sum + (circuitOf(workout, exercise)?.rounds ?? 1), 0);
+export const doneCount = workout => workout.exercises.reduce((sum, exercise) => {
+  const circuit = circuitOf(workout, exercise);
+  return sum + (circuit ? roundOf(workout, circuit) : 0) + (isDone(workout, exercise) ? 1 : 0);
+}, 0);
+
+/** Laufende Runde ab 0. Die Häkchen im Zirkel gelten immer für diese Runde. */
+export const roundOf = (workout, circuit) => Math.min(progressOf(workout).rounds?.[circuit.id] ?? 0, circuit.rounds - 1);
+export const isRoundFull = (workout, circuit) => membersOf(workout, circuit).every(exercise => isDone(workout, exercise));
+
+/** Beim Zurückgehen sind alle Häkchen der Runde gesetzt, beim Weitergehen keins. */
+export function setRound(workout, circuit, round) {
+  const p = progressOf(workout);
+  const current = roundOf(workout, circuit);
+  if (round === current) return;
+  const ids = membersOf(workout, circuit).map(exercise => exercise.id);
+  p.done = p.done.filter(id => !ids.includes(id)).concat(round < current ? ids : []);
+  p.rounds = { ...p.rounds, [circuit.id]: round };
+  saveProgress();
+}
 export const isRunning = workout => progressOf(workout).runningSince !== null;
 export const hasStarted = workout => isRunning(workout) || progressOf(workout).elapsed > 0;
 export const hasProgress = workout => hasStarted(workout) || doneCount(workout) > 0;
@@ -84,7 +129,7 @@ export function toggleDone(workout, exercise) {
 }
 
 export function resetProgress(workout) {
-  Object.assign(progressOf(workout), { done: [], elapsed: 0, runningSince: null });
+  Object.assign(progressOf(workout), { done: [], rounds: {}, elapsed: 0, runningSince: null });
   saveProgress();
 }
 

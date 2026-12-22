@@ -130,3 +130,12 @@ dialog { color: inherit; border: 0; padding: 0; } dialog::backdrop { background:
 .rounds [aria-current] span { background: none; box-shadow: inset 0 0 0 2px var(--tint); color: var(--tint); } .rounds .done span { background: var(--tint); box-shadow: none; color: var(--on-tint); }
 .next-round [aria-current] span { animation: pop .5s var(--spring); } @keyframes pop { 40% { transform: scale(1.35); } }
 .pick[aria-checked=true] .check span { background: var(--tint); border-color: var(--tint); color: var(--on-tint); } .pick { width: 100%; padding-right: 4px; } .pick .check { height: 38px; }
+
+.hint-action { display: block; margin-top: 8px; min-height: 36px; padding: 0 16px; border-radius: 18px; background: var(--tint); color: var(--on-tint); font-weight: 600; }
+a.action { text-decoration: none; }
+.alert-buttons.stacked { flex-direction: column; } .alert-buttons.stacked button { flex: none; }
+.move { min-height: 38px; padding: 0 14px; border-radius: 19px; background: var(--fill); color: var(--tint); font-weight: 500; font-size: .9rem; flex: none; } .moved { display: block; font-size: .78rem; color: var(--secondary); }
+.date:disabled { opacity: .3; }
+.text + .action::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; border-top: 1px solid var(--line); }
+dialog:focus, dialog:focus-visible { outline: none; }
+a.action { position: relative; } a.action:has(+ input)::after { content: ''; position: absolute; bottom: 0; left: 16px; right: 16px; border-top: 1px solid var(--line); }

@@ -91,6 +91,19 @@ export function confirmDialog(title, text, action, isDestructive = true) {
   });
 }
 
+/** Mehrere Antworten untereinander. Liefert den Wert der Antwort oder `null` beim Abbrechen. */
+export function choiceDialog(title, text, choices) {
+  return new Promise(resolve => {
+    let result = null;
+    const dialog = h('dialog', { class: 'alert', role: 'alertdialog' }, h('h1', {}, title), text && h('p', {}, text),
+      h('div', { class: 'alert-buttons stacked' }, choices.map((choice, index) =>
+        h('button', { type: 'button', class: index ? '' : 'main', onclick: () => { result = choice.value; dialog.close(); } }, choice.title)),
+      h('button', { type: 'button', onclick: () => dialog.close() }, 'Abbrechen')));
+    dialog.addEventListener('close', () => resolve(result));
+    present(dialog);
+  });
+}
+
 export function menu(anchor, items) {
   const dialog = h('dialog', { class: 'menu' }, items.filter(Boolean).map(item =>
     h('button', { type: 'button', disabled: item.disabled, class: item.destructive ? 'destructive' : '', onclick: () => { dialog.close(); item.action(); } }, icon(item.icon), item.title)));

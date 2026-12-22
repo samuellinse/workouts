@@ -3,7 +3,7 @@ import * as store from './store.js';
 import * as sync from './sync.js';
 import * as videos from './videos.js';
 import * as rest from './timer.js';
-import { h, svg, icon, iconButton, section, sheet, confirmDialog, menu, sortable, moveItem, dismissAll } from './ui.js';
+import { h, svg, icon, iconButton, section, sheet, confirmDialog, choiceDialog, menu, sortable, moveItem, dismissAll } from './ui.js';
 
 const { plan, settings } = store;
 const root = document.getElementById('app');
@@ -71,6 +71,7 @@ function pastDay(time) {
 }
 function upcomingDay(date) {
   const days = store.daysBetween(new Date(), date);
+  if (days > 7) return formatDate(date, { weekday: 'long', day: 'numeric', month: 'long' });
   return days === 0 ? 'Heute' : days === 1 ? 'Morgen' : (days === 7 ? 'Nächsten ' : '') + weekdayLong[date.getDay()];
 }
 function workoutStatus(workout) {
@@ -143,7 +144,7 @@ function listView() {
       iconButton('people', 'Pläne teilen', sharingSheet),
       !readOnly && iconButton('plus', 'Workout hinzufügen', () => workoutEditor(store.newWorkout(), true))),
     h('h1', { class: 'large' }, 'Workouts'),
-    installHint(),
+    installHint() || shareHint(),
     plan.workouts.length > 0 && weekStrip(),
     plan.workouts.length ? h('div', { class: 'card' }, rows) : h('p', { class: 'empty' }, readOnly ? 'Im geteilten Plan gibt es noch keine Workouts.' : 'Tippe auf +, um ein Workout anzulegen.'),
     h('p', { class: 'footer', id: 'sync-status' }, syncText()));
@@ -168,6 +169,14 @@ function installHint() {
   if (isStandalone() || !/iPhone|iPad/.test(navigator.userAgent)) return null;
   return h('div', { class: 'hint' }, h('strong', {}, 'Als App installieren'),
     'Tippe in Safari auf „Teilen“, dann auf „Zum Home-Bildschirm“. Öffne Workouts danach immer über das neue Symbol, denn dort liegen deine Häkchen und Einstellungen.');
+}
+
+/** Ohne eingerichtetes Teilen kommt nichts auf anderen Geräten an. Das soll niemand übersehen. */
+function shareHint() {
+  if (settings.role !== 'off') return null;
+  return h('div', { class: 'hint' }, h('strong', {}, 'Nur auf diesem Gerät'),
+    'Deine Änderungen und Videos erscheinen noch nicht auf anderen Geräten.',
+    h('button', { type: 'button', class: 'hint-action', onclick: sharingSheet }, 'Teilen einrichten'));
 }
 
 // MARK: Timer
@@ -222,7 +231,7 @@ function tick() {
     ring.style.strokeDasharray = `${rest.remaining() / rest.timer.duration * 100} 100`;
     ring.style.opacity = rest.isTimerIdle() ? 0 : 1;
   }
-  rest.keepAwake(rest.isTimerRunning() || plan.workouts.some(store.isRunning));
+  rest.keepAwake(rest.isTimerRunning() || plan.workouts.some(store.isRunning) || sync.status.detail !== null);
 }
 setInterval(tick, 200);
 
@@ -475,6 +484,13 @@ function exerciseView() {
     exercise.unit === 'seconds' && h('div', { class: 'card' }, timerRow));
 }
 
+function videoStatus(video) {
+  if (settings.role === 'off') return 'Nur auf diesem Gerät. Richte in der Übersicht das Teilen ein, damit andere Geräte das Video sehen.';
+  if (sync.isShared(video)) return '✓ Übertragen. Andere Geräte laden das Video beim nächsten Öffnen.';
+  if (sync.status.problem) return `⚠️ Noch nicht übertragen. ${sync.status.problem}`;
+  return `${sync.status.detail ?? 'Video wird übertragen'} … Lass die App so lange geöffnet.`;
+}
+
 function videoControls(exercise) {
   const input = h('input', { type: 'file', accept: 'video/*', hidden: true, onchange: async event => {
     const file = event.target.files[0];
@@ -496,7 +512,7 @@ function videoControls(exercise) {
     commit();
     if (old) videos.removeVideo(old.id);
   } });
-  return h('div', { class: 'card' }, input,
+  return section(null, [input,
     h('button', { type: 'button', class: 'action', onclick: () => input.click() }, icon('video'), exercise.video ? 'Video ersetzen' : 'Eigenes Video hinzufügen'),
     exercise.video && h('button', { type: 'button', class: 'action destructive', onclick: async () => {
       if (!await confirmDialog('Video entfernen?', 'Danach ist wieder die Zeichnung zu sehen.', 'Entfernen')) return;
@@ -504,7 +520,7 @@ function videoControls(exercise) {
       exercise.video = null;
       commit();
       videos.removeVideo(id);
-    } }, icon('trash'), 'Video entfernen'));
+    } }, icon('trash'), 'Video entfernen')], exercise.video && h('span', { id: 'video-status', role: 'status' }, videoStatus(exercise.video)));
 }
 
 // MARK: Bearbeiten
@@ -540,9 +556,11 @@ function workoutEditor(workout, isNew) {
     title: isNew ? 'Neues Workout' : 'Workout bearbeiten', tint: workout.tint, canSave: () => draft.name.trim() !== '',
     onSave: () => {
       const { name, tint, weekdays, info, hints } = draft;
+
       const target = isNew ? draft : store.workoutById(workout.id);
       if (!target) return;
       Object.assign(target, { name: name.trim(), tint, weekdays, info, hints });
+      store.tidyMoves(target);
       if (isNew) plan.workouts.push(draft);
       commit();
     },
@@ -593,8 +611,32 @@ function exerciseEditor(workout, exercise, isNew) {
 function calendarSheet() {
   let selected = new Date();
   let month = new Date(selected.getFullYear(), selected.getMonth(), 1);
+  let moving = null;
   const grid = h('div', { class: 'card month' });
   const details = h('div');
+  const days = h('div');
+  const readOnly = store.isReadOnly();
+  const dayText = date => formatDate(date, { weekday: 'long', day: 'numeric', month: 'long' });
+  const plannedOn = (workout, day) => store.dayStatus(workout, day) === 'planned';
+
+  /** Fragt nach, ob der neue Tag immer oder nur dieses eine Mal gilt. */
+  async function moveTo(target) {
+    const { id, date } = moving;
+    const origin = store.originOf(store.workoutById(id), date);
+    const weekday = weekdayLong[target.getDay()];
+    const back = store.sameDay(origin, target);
+    const choice = back ? 'once' : await choiceDialog(`„${store.workoutById(id).name}“ verschieben?`, `Von ${dayText(date)} auf ${dayText(target)}.`, [
+      origin.getDay() !== target.getDay() && { title: `Ab jetzt jeden ${weekday}`, value: 'always' },
+      { title: 'Nur diesen Termin', value: 'once' },
+    ].filter(Boolean));
+    const workout = store.workoutById(id);
+    if (!choice || !workout) return;
+    if (choice === 'always') store.moveAlways(workout, date, target); else store.moveOnce(workout, date, target);
+    moving = null;
+    selected = target;
+    commit();
+    draw();
+  }
 
   const draw = () => {
     const first = store.addDays(month, -((month.getDay() + 6) % 7));
@@ -606,27 +648,40 @@ function calendarSheet() {
       h('div', { class: 'month-grid' }, weekdayOrder.map(day => h('small', { 'aria-hidden': 'true' }, weekdayShort[day])),
         Array.from({ length: weeks * 7 }, (_, index) => store.addDays(first, index)).map(day => {
           if (day.getMonth() !== month.getMonth()) return h('span');
+          const moved = moving && store.workoutById(moving.id);
+          const blocked = moved && (store.daysBetween(new Date(), day) < 0 || plannedOn(moved, day));
           const entries = plan.workouts.map(workout => [workout, store.dayStatus(workout, day)]).filter(([, status]) => status);
           const label = [formatDate(day, { weekday: 'long', day: 'numeric', month: 'long' }), ...entries.map(([w, s]) => `${w.name} ${s === 'done' ? 'erledigt' : 'geplant'}`)].join(', ');
           return h('button', {
             type: 'button', class: `date ${store.sameDay(day, new Date()) ? 'today' : ''}`, 'aria-label': label,
-            'aria-pressed': String(store.sameDay(day, selected)), onclick: () => { selected = day; draw(); },
+            'aria-pressed': String(store.sameDay(day, selected)), disabled: blocked, onclick: () => { if (moving) { moveTo(day); return; } selected = day; draw(); },
           }, h('b', {}, day.getDate()), h('span', { class: 'marks' }, entries.map(([w, s]) => statusMark(w, s))));
         })));
     const entries = plan.workouts.map(workout => [workout, store.dayStatus(workout, selected)]).filter(([, status]) => status);
-    details.replaceChildren(section(formatDate(selected, { weekday: 'long', day: 'numeric', month: 'long' }), entries.length
-      ? entries.map(([workout, status]) => h('div', { class: 'field' }, statusMark(workout, status), h('span', {}, workout.name), h('span', { class: 'secondary' }, status === 'done' ? 'Erledigt' : 'Geplant')))
-      : h('p', { class: 'text secondary' }, 'Kein Training')));
+    details.replaceChildren(moving
+      ? section('Verschieben', [h('p', { class: 'text' }, `Tippe oben auf den neuen Tag für „${store.workoutById(moving.id)?.name}“.`),
+        h('button', { type: 'button', class: 'action', onclick: () => { moving = null; draw(); } }, 'Abbrechen')])
+      : section(dayText(selected), entries.length
+        ? entries.map(([workout, status]) => {
+          const origin = status === 'planned' && store.originOf(workout, selected);
+          const isMoved = origin && !store.sameDay(origin, selected);
+          return h('div', { class: 'field' }, statusMark(workout, status),
+            h('span', {}, workout.name, isMoved && h('small', { class: 'moved' }, `Verschoben von ${dayText(origin)}`)),
+            status === 'done' || readOnly ? h('span', { class: 'secondary' }, status === 'done' ? 'Erledigt' : 'Geplant')
+              : h('button', { type: 'button', class: 'move', 'aria-label': `${workout.name} verschieben`, onclick: () => { moving = { id: workout.id, date: selected }; draw(); } }, 'Verschieben'));
+        })
+        : h('p', { class: 'text secondary' }, 'Kein Training')));
+    days.replaceChildren(section('Trainingstage', plan.workouts.map(workout => h('div', { class: 'days-row' }, h('strong', {}, workout.name),
+      weekdayPicker(workout, () => { store.tidyMoves(workout); commit(); draw(); }, readOnly))),
+    readOnly ? 'Die Trainingstage legt die Person fest, die den Plan teilt.' : 'Gilt jede Woche, ohne Enddatum. Einzelne Termine verschiebst du, indem du oben auf den Tag tippst.'));
   };
   draw();
-  const readOnly = store.isReadOnly();
-  sheet({ title: 'Kalender' }, () => [grid, details,
-    section('Trainingstage', plan.workouts.map(workout => h('div', { class: 'days-row' }, h('strong', {}, workout.name),
-      weekdayPicker(workout, () => { commit(); draw(); }, readOnly))),
-    readOnly ? 'Die Trainingstage legt die Person fest, die den Plan teilt.' : 'Gilt jede Woche. Tippe auf einen Tag, um ihn an- oder abzuwählen.')]);
+  sheet({ title: 'Kalender' }, () => [grid, details, days]);
 }
 
 // MARK: Teilen
+
+const KEY_FORM = 'https://github.com/settings/personal-access-tokens/new?name=Workouts&description=Workouts-App&expires_in=366&contents=write';
 
 function sharingSheet() {
   sheet({ title: 'Pläne teilen' }, close => {
@@ -646,8 +701,9 @@ function sharingSheet() {
 
     const publishForm = title => {
       const token = input('GitHub-Schlüssel einfügen', 'password');
-      const message = h('p', { class: 'footer', role: 'status' }, 'Der Schlüssel erlaubt diesem iPhone, den Plan zu ändern. Er bleibt auf diesem Gerät.');
-      return h('section', {}, h('h2', {}, title), h('div', { class: 'card' }, token, formButton('Bearbeiten einschalten', async () => {
+      const message = h('p', { class: 'footer', role: 'status' }, 'Wähle bei GitHub „Only select repositories“ und dann „workouts-daten“. Tippe auf „Generate token“, kopiere den Schlüssel und füge ihn hier ein. Er bleibt auf diesem Gerät.');
+      const create = h('a', { class: 'action', href: KEY_FORM, target: '_blank', rel: 'noopener' }, icon('share'), 'Schlüssel bei GitHub erstellen');
+      return h('section', {}, h('h2', {}, title), h('div', { class: 'card' }, create, token, formButton('Bearbeiten einschalten', async () => {
         if (!token.value.trim()) throw new Error('Füge zuerst den GitHub-Schlüssel ein.');
         await sync.startPublishing(token.value);
       }, message)), message);
@@ -671,7 +727,8 @@ function sharingSheet() {
         ], syncText()),
         publishes && section('Anderes iPhone', h('button', { type: 'button', class: 'action', onclick: shareLink }, icon('share'), 'Link senden'),
           'Wer diesen Link hat, sieht deinen Plan und deine Videos, kann aber nichts ändern. Schick ihn nur an Personen, die das dürfen.'),
-        !publishes && publishForm('Auf diesem Gerät bearbeiten'),
+        // Abgelaufene Schlüssel lassen sich hier direkt ersetzen.
+        (!publishes || sync.status.problem) && publishForm(publishes ? 'Neuen Schlüssel einfügen' : 'Auf diesem Gerät bearbeiten'),
         section(null, h('button', { type: 'button', class: 'action destructive', onclick: async () => {
           if (!await confirmDialog(publishes ? 'Nicht mehr teilen?' : 'Nicht mehr empfangen?', publishes
             ? 'Speichere vorher den Link, sonst kommst du an den geteilten Plan nicht mehr heran. Deine Workouts bleiben auf diesem Gerät.'
@@ -702,6 +759,9 @@ async function shareLink() {
 sync.onSync(kind => {
   const label = document.getElementById('sync-status');
   if (label) label.textContent = syncText();
+  const videoLabel = document.getElementById('video-status');
+  const video = videoLabel && store.exerciseById(store.workoutById(route.workout), route.exercise)?.video;
+  if (video) videoLabel.textContent = videoStatus(video);
   // Neue Inhalte nicht unter einem offenen Formular austauschen.
   if (kind !== 'status') {
     const refresh = () => document.querySelector('dialog[open]') ? setTimeout(refresh, 1000) : render();
@@ -727,7 +787,9 @@ document.addEventListener('visibilitychange', () => {
   navigator.serviceWorker?.getRegistration().then(registration => registration?.update()).catch(() => {});
 });
 setInterval(() => {
-  if (document.visibilityState !== 'visible' || Date.now() - lastRefresh < 5 * 60000) return;
+  // Nach einem Fehler oder bei fehlenden Videos früher noch einmal versuchen.
+  const pause = sync.status.problem || sync.isIncomplete ? 2 : 5;
+  if (document.visibilityState !== 'visible' || Date.now() - lastRefresh < pause * 60000) return;
   lastRefresh = Date.now();
   sync.synchronize();
 }, 15000);

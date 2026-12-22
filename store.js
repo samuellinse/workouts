@@ -41,7 +41,7 @@ export const newExercise = () => ({
   unit: 'reps', note: '', figure: null, video: null, circuit: null,
 });
 export const newWorkout = () => ({
-  id: uid(), name: '', tint: 'orange', weekdays: [], info: '', hints: '', exercises: [], circuits: [],
+  id: uid(), name: '', tint: 'orange', weekdays: [], info: '', hints: '', exercises: [], circuits: [], moves: [],
 });
 
 // MARK: Zirkel. Die Übungen bleiben eine einfache Liste und verweisen mit `circuit` auf ihren Zirkel.
@@ -147,14 +147,65 @@ export const addDays = (date, days) => new Date(date.getFullYear(), date.getMont
 export const sameDay = (a, b) => startOfDay(a).getTime() === startOfDay(b).getTime();
 export const daysBetween = (from, to) => Math.round((startOfDay(to) - startOfDay(from)) / 86400000);
 
+// Trainingstage gelten jede Woche ohne Ende. `moves` hält einzelne Ausnahmen fest:
+// Der Termin vom Tag `from` findet am Tag `to` statt. Ohne `to` entfällt er.
+const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const fromKey = key => { const [year, month, day] = key.split('-').map(Number); return new Date(year, month - 1, day); };
+const movesOf = workout => workout.moves ?? [];
+const mondayOf = date => addDays(date, -((date.getDay() + 6) % 7));
+const inWeekOf = (date, weekday) => addDays(mondayOf(date), (weekday + 6) % 7);
+
+/** Der regelmäßige Tag hinter dem Termin an diesem Datum, sonst `null`. */
+export function originOf(workout, date) {
+  const key = dateKey(date);
+  const move = movesOf(workout).find(entry => entry.to === key);
+  if (move) return fromKey(move.from);
+  return workout.weekdays.includes(date.getDay()) && !movesOf(workout).some(entry => entry.from === key) ? startOfDay(date) : null;
+}
+
+/** Entfernt Ausnahmen, die vorbei sind oder zu keinem Trainingstag mehr gehören. */
+export function tidyMoves(workout, today = new Date()) {
+  const now = dateKey(today);
+  workout.moves = movesOf(workout).filter(({ from, to }) =>
+    from !== to && workout.weekdays.includes(fromKey(from).getDay()) && (from >= now || (to && to >= now)));
+}
+
+/** Verschiebt nur diesen einen Termin. */
+export function moveOnce(workout, date, target) {
+  const from = dateKey(originOf(workout, date));
+  workout.moves = [...movesOf(workout).filter(entry => entry.from !== from), { from, to: dateKey(target) }];
+  tidyMoves(workout);
+}
+
+/** Verschiebt den Wochentag für alle kommenden Wochen. Einzeln verschobene Termine bleiben, wo sie sind. */
+export function moveAlways(workout, date, target, today = new Date()) {
+  const origin = originOf(workout, date);
+  const [before, after] = [origin.getDay(), target.getDay()];
+  const others = movesOf(workout).filter(entry => entry.from !== dateKey(origin));
+  if (before !== after) {
+    const [oldDay, newDay] = [inWeekOf(today, before), inWeekOf(today, after)];
+    const [oldKey, newKey, now] = [dateKey(oldDay), dateKey(newDay), dateKey(today)];
+    if (!others.some(entry => entry.from === oldKey) && oldKey !== dateKey(origin)) {
+      // Diese Woche: Ein noch offener Termin darf nicht in die Vergangenheit rutschen, ein vergangener nicht noch einmal kommen.
+      if (oldKey >= now && newKey < now) others.push({ from: oldKey, to: oldKey });
+      if (oldKey < now && newKey >= now) others.push({ from: oldKey, to: null });
+    }
+    workout.weekdays = [...new Set([...workout.weekdays.filter(day => day !== before), after])].sort();
+    workout.moves = others.map(entry => fromKey(entry.from).getDay() === before
+      ? { ...entry, from: dateKey(inWeekOf(fromKey(entry.from), after)) } : entry);
+  } else workout.moves = others;
+  tidyMoves(workout);
+}
+
 /** Erledigtes zählt an jedem Tag, Geplantes nur ab heute. */
 export function dayStatus(workout, date, today = new Date()) {
   if (progressOf(workout).completions.some(time => sameDay(new Date(time), date))) return 'done';
-  return startOfDay(date) >= startOfDay(today) && workout.weekdays.includes(date.getDay()) ? 'planned' : null;
+  return startOfDay(date) >= startOfDay(today) && originOf(workout, date) ? 'planned' : null;
 }
 
 export function nextTraining(workout, today = new Date()) {
-  for (let offset = 0; offset <= 7; offset++) {
+  if (!workout.weekdays.length) return null;
+  for (let offset = 0; offset <= 370; offset++) {
     const day = addDays(today, offset);
     if (dayStatus(workout, day, today) === 'planned') return day;
   }

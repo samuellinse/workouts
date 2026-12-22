@@ -97,24 +97,35 @@ const writePlan = async sha => {
   await put(PLAN_FILE, await encrypt(PLAN_FILE, new TextEncoder().encode(JSON.stringify(document))), sha);
 };
 
+// Merkt sich, welche Videos vollständig im gemeinsamen Speicher liegen.
+const shared = new Set(JSON.parse(localStorage.getItem('shared-videos') ?? '[]'));
+const saveShared = () => localStorage.setItem('shared-videos', JSON.stringify([...shared]));
+export const isShared = video => shared.has(video.id);
+/** Wartet noch ein Video auf die Übertragung? Dann lohnt sich ein früherer neuer Versuch. */
+export let isIncomplete = false;
+
 const partName = (video, index) => `videos/${video.id}.${index}`;
 
 async function uploadVideos() {
   const listing = await request('videos');
   const files = new Map((listing.status === 404 ? [] : await listing.json()).map(file => [file.path, file.sha]));
   const videos = videoList();
+  shared.clear();
   for (const video of videos) {
     const missing = Array.from({ length: video.parts }, (_, i) => i).filter(i => !files.has(partName(video, i)));
-    if (!missing.length) continue;
-    const blob = await getVideo(video.id);
-    if (!blob) continue;
+    const blob = missing.length ? await getVideo(video.id) : null;
+    if (missing.length && !blob) { isIncomplete = true; continue; }
     for (const index of missing) {
       progressText(`Video wird übertragen (${index + 1} von ${video.parts})`);
       const name = partName(video, index);
       const part = await blob.slice(index * PART_SIZE, (index + 1) * PART_SIZE).arrayBuffer();
       await put(name, await encrypt(name, part));
     }
+    shared.add(video.id);
+    saveShared();
+    notify('status');
   }
+  saveShared();
   const used = new Set(videos.map(video => video.id));
   for (const [path, sha] of files) {
     if (!used.has(path.slice('videos/'.length).split('.')[0]))
@@ -131,20 +142,27 @@ async function readPart(name) {
 
 async function downloadVideos() {
   const existing = new Set(await videoIds());
+  let failure = null;
   for (const video of videoList()) {
     if (existing.has(video.id)) continue;
-    const parts = [];
-    for (let index = 0; index < video.parts; index++) {
-      progressText('Video wird geladen');
-      const bytes = await readPart(partName(video, index));
-      if (!bytes) break;
-      parts.push(await decrypt(partName(video, index), bytes));
+    try {
+      const parts = [];
+      for (let index = 0; index < video.parts; index++) {
+        progressText('Video wird geladen');
+        const bytes = await readPart(partName(video, index));
+        if (!bytes) break;
+        parts.push(await decrypt(partName(video, index), bytes));
+      }
+      // Noch nicht vollständig hochgeladen: beim nächsten Abgleich wieder versuchen.
+      if (parts.length !== video.parts) { isIncomplete = true; continue; }
+      await putVideo(video.id, new Blob(parts, { type: video.type }));
+      notify('video');
+    } catch (error) {
+      // Ein Video mit Fehler soll die anderen nicht aufhalten.
+      failure ??= error;
     }
-    // Noch nicht vollständig hochgeladen: beim nächsten Abgleich wieder versuchen.
-    if (parts.length !== video.parts) continue;
-    await putVideo(video.id, new Blob(parts, { type: video.type }));
-    notify('video');
   }
+  if (failure) throw failure;
 }
 
 export const describeVideo = (id, blob) => ({
@@ -187,6 +205,7 @@ export function synchronize() {
 }
 
 async function performSync() {
+  isIncomplete = false;
   for (let attempt = 0; ; attempt++) {
     const remote = await readPlan();
     if (remote && remote.updatedAt > plan.updatedAt) {

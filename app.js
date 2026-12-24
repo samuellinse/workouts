@@ -584,7 +584,8 @@ function exerciseEditor(workout, exercise, isNew) {
   unit.value = draft.unit;
   circuitSelect.value = draft.circuit ?? '';
   const preview = h('div', { class: 'figure-preview' });
-  const drawPreview = () => preview.replaceChildren(drawFigure(figureOf(draft)));
+  const drawPreview = () => preview.replaceChildren(drawFigure(figureOf(draft)),
+    ...(figureOf(draft) || !draft.name.trim() ? [] : [h('span', { class: 'secondary' }, 'Kein passendes Bild gefunden. Wähle oben eins aus.')]));
   const figureSelect = h('select', { onchange: () => { draft.picked = figureSelect.value || null; drawPreview(); } },
     h('option', { value: '' }, 'Passend zum Namen'), figureNames.map(([id, label]) => h('option', { value: id }, label)));
   figureSelect.value = draft.picked ?? '';

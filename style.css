@@ -140,3 +140,4 @@ a.action { text-decoration: none; }
 dialog:focus, dialog:focus-visible { outline: none; }
 a.action { position: relative; } a.action:has(+ input)::after { content: ''; position: absolute; bottom: 0; left: 16px; right: 16px; border-top: 1px solid var(--line); }
 .figure-preview { display: grid; place-items: center; height: 130px; padding: 4px 16px 14px; } .figure-preview .figure { width: auto; height: 112px; }
+.figure-preview:has(.no-figure) { gap: 6px; align-content: center; text-align: center; font-size: .88rem; }

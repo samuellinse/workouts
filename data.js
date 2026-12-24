@@ -3,6 +3,9 @@ export const figures = {
   ankleHops: {"head": [240, 62], "strokes": [["prop", "74,346 406,346"], ["limb", "240,100 240,199"], ["limb", "240,122 196,166 240,194 284,166 240,122"], ["limb", "240,199 222,246"], ["limb", "240,199 266,246"], ["active", "222,248 214,298 238,316"], ["active", "266,248 266,298 290,316"], ["arrow", "187,318 187,278"], ["arrow", "171,296 187,278 203,296"]]},
   calfHold: {"head": [322, 72], "strokes": [["prop", "52,346 420,346 420,37"], ["active", "262,205 134,278"], ["band", "146,278 258,304"], ["limb", "300,114 262,203 268,253"], ["limb", "302,131 349,167 410,136"], ["active", "269,255 258,305 290,339"], ["arrow", "122,315 82,300"], ["arrow", "106,285 82,300 94,327"]]},
   wallSit: {"head": [176, 81], "strokes": [["prop", "84,346 420,346"], ["prop", "135,40 135,346"], ["limb", "165,123 168,226"], ["limb", "166,131 188,196 248,211"], ["active", "168,227 292,227"], ["limb", "292,227 292,331 330,331"], ["band", "266,200 266,254"]]},
+  lunge: {"head": [232, 60], "strokes": [["prop", "52,346 440,346"], ["limb", "230,98 228,206"], ["limb", "231,120 272,160 230,196"], ["limb", "228,206 186,300 104,304 92,334"], ["active", "228,206 326,220 322,331 358,331"]]},
+  squat: {"head": [262, 108], "strokes": [["prop", "84,346 420,346"], ["limb", "246,145 180,234"], ["limb", "242,158 344,166"], ["active", "180,234 286,246 246,332 286,332"]]},
+  jumpSquat: {"head": [252, 50], "strokes": [["prop", "84,346 420,346"], ["limb", "240,87 206,174"], ["limb", "236,102 186,122 150,164"], ["active", "206,174 280,210 226,274 260,292"], ["arrow", "360,262 360,172"], ["arrow", "344,190 360,172 376,190"]]},
   stepDown: {"head": [236, 55], "strokes": [["prop", "52,346 420,346"], ["prop", "75,346 75,279 240,279 240,346"], ["limb", "220,94 188,176 316,324"], ["limb", "222,106 262,144 322,129"], ["active", "188,178 248,223 196,272 226,272"], ["arrow", "367,250 367,310"], ["arrow", "351,292 367,310 383,292"]]},
   bridge: {"head": [53, 312], "strokes": [["prop", "22,346 458,346"], ["prop", "330,229 442,229"], ["prop", "345,229 345,346"], ["prop", "427,229 427,346"], ["limb", "195,331 94,327 208,243"], ["active", "208,243 288,167"], ["limb", "288,167 360,214"], ["arrow", "210,317 210,270"], ["arrow", "194,287 210,270 226,287"]]},
   singleLegHinge: {"head": [390, 152], "strokes": [["prop", "52,346 420,346"], ["limb", "230,199 346,167"], ["limb", "338,170 341,248"], ["prop", "321,252 360,252 360,292 321,292 321,252"], ["active", "90,182 228,200 251,272 234,340 270,340"]]},
@@ -13,8 +16,35 @@ export const figures = {
   overheadPress: {"head": [240, 107], "strokes": [["prop", "52,346 420,346"], ["prop", "157,33 195,33 195,78 157,78 157,33"], ["prop", "285,33 323,33 323,78 285,78 285,33"], ["limb", "240,144 240,247"], ["limb", "203,338 240,247 278,338"], ["active", "176,82 171,155 240,160 310,155 304,82"], ["arrow", "389,160 389,85"], ["arrow", "373,101 389,85 405,101"]]},
   plank: {"head": [382, 222], "strokes": [["prop", "22,346 458,346"], ["limb", "60,331 195,294"], ["limb", "323,255 330,334 405,334"], ["active", "195,294 326,253"]]},
   sidePlank: {"head": [382, 212], "strokes": [["prop", "22,346 458,346"], ["limb", "52,308 128,332 218,286"], ["limb", "230,272 278,205 332,249"], ["limb", "338,251 345,336 411,336"], ["active", "218,288 338,250"]]},
+  sidePlankKnee: {"head": [382, 186], "strokes": [["prop", "22,346 458,346"], ["limb", "76,330 160,330 214,268"], ["limb", "328,228 278,180 240,250"], ["limb", "214,268 334,224 340,334 408,334"], ["active", "214,264 62,196"], ["arrow", "106,160 106,96"], ["arrow", "90,114 106,96 122,114"]]},
   deadBug: {"head": [68, 308], "strokes": [["prop", "22,346 458,346"], ["limb", "60,211 138,315"], ["limb", "165,195 152,315"], ["limb", "256,319 262,211 346,211"], ["limb", "264,321 428,270"], ["active", "106,324 256,324"]]},
 };
+
+// Welches Piktogramm zu welchem Übungsnamen gehört. Der erste Treffer zählt.
+export const figureNames = [
+  ['ankleHops', 'Fußgelenk-Sprünge', /fu(ß|ss)gelenk|pogo/],
+  ['calfHold', 'Wadenhalten', /wade.*(halt|hinten)/],
+  ['lunge', 'Ausfallschritt', /ausfallschritt|split.?squat|lunge/],
+  ['wallSit', 'Wandsitz', /wandsitz|wandsitzen|wall.?sit/],
+  ['jumpSquat', 'Gesprungene Kniebeuge', /(gesprungen|sprung|jump).*(kniebeuge|squat)|(kniebeuge|squat).*(sprung|sprünge|jump)/],
+  ['squat', 'Kniebeuge', /kniebeuge|squat/],
+  ['stepDown', 'Absenken von der Stufe', /stufe|step.?down/],
+  ['bridge', 'Brücke auf dem Hocker', /brücke|bridge/],
+  ['singleLegHinge', 'Vorbeugen auf einem Bein', /vorbeugen|kreuzheben|standwaage/],
+  ['kneePress', 'Knie gegen die Wand', /knie.*wand/],
+  ['inclinePushUp', 'Schräger Liegestütz', /liegestütz|push.?up/],
+  ['row', 'Rudern', /rudern/],
+  ['bandPullApart', 'Band auseinanderziehen', /auseinander|pull.?apart/],
+  ['overheadPress', 'Drücken über Kopf', /über.?kopf|schulterdrücken/],
+  ['sidePlankKnee', 'Seitstütz auf dem Knie', /seitstütz.*(knie|bein|anheben)/],
+  ['sidePlank', 'Seitstütz', /seitstütz|seitlicher.*stütz|side.?plank/],
+  ['plank', 'Unterarmstütz', /unterarmstütz|plank/],
+  ['deadBug', 'Dead Bug', /dead.?bug/],
+];
+
+/** Von Hand gewähltes Piktogramm, sonst das zum Namen passende, sonst keins. */
+export const figureOf = ({ name, picked }) =>
+  figures[picked] ? picked : figureNames.find(([, , pattern]) => pattern.test(name.normalize('NFC').toLowerCase()))?.[0] ?? null;
 
 // Startplan. Wochentage wie in JavaScript: 0 ist Sonntag, 3 Mittwoch, 6 Samstag.
 export const samples = [

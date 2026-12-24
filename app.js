@@ -1,4 +1,4 @@
-import { figures } from './data.js';
+import { figures, figureNames, figureOf } from './data.js';
 import * as store from './store.js';
 import * as sync from './sync.js';
 import * as videos from './videos.js';
@@ -260,7 +260,7 @@ function drawFigure(name) {
 
 /** Zeigt das eigene Video, sobald es auf dem Gerät liegt, sonst die Strichfigur. */
 function media(exercise, isLarge) {
-  const box = h('span', { class: isLarge ? 'media large' : 'media' }, drawFigure(exercise.figure));
+  const box = h('span', { class: isLarge ? 'media large' : 'media' }, drawFigure(figureOf(exercise)));
   if (exercise.video) {
     videos.videoUrl(exercise.video.id).then(url => {
       if (!url) { if (isLarge) box.append(h('span', { class: 'media-note' }, 'Video wird noch geladen')); return; }
@@ -583,16 +583,24 @@ function exerciseEditor(workout, exercise, isNew) {
   const unit = h('select', { onchange: () => { draft.unit = unit.value; drawAmounts(); } }, h('option', { value: 'reps' }, 'Wiederholungen'), h('option', { value: 'seconds' }, 'Sekunden'));
   unit.value = draft.unit;
   circuitSelect.value = draft.circuit ?? '';
+  const preview = h('div', { class: 'figure-preview' });
+  const drawPreview = () => preview.replaceChildren(drawFigure(figureOf(draft)));
+  const figureSelect = h('select', { onchange: () => { draft.picked = figureSelect.value || null; drawPreview(); } },
+    h('option', { value: '' }, 'Passend zum Namen'), figureNames.map(([id, label]) => h('option', { value: id }, label)));
+  figureSelect.value = draft.picked ?? '';
+  const nameInput = textInput(draft, 'name', 'Name der Übung');
+  nameInput.addEventListener('input', drawPreview);
+  drawPreview();
   sheet({
     title: isNew ? 'Neue Übung' : 'Übung bearbeiten', tint: workout.tint, canSave: () => draft.name.trim() !== '',
     onSave: () => {
       const owner = store.workoutById(workout.id);
       if (!owner) return;
       const list = owner.exercises;
-      const { name, unit, sets, amount, upper, note, instructions, tip, circuit = null } = draft;
+      const { name, unit, sets, amount, upper, note, instructions, tip, circuit = null, picked = null } = draft;
       const target = isNew ? draft : list.find(e => e.id === exercise.id);
       if (!target) return;
-      Object.assign(target, { name: name.trim(), unit, sets, amount, upper, note, instructions, tip, circuit });
+      Object.assign(target, { name: name.trim(), unit, sets, amount, upper, note, instructions, tip, circuit, picked });
       if (isNew) list.push(draft);
       const edited = circuits.find(entry => entry.id === circuit);
       if (edited && store.circuitById(owner, circuit)) store.circuitById(owner, circuit).rounds = edited.rounds;
@@ -600,7 +608,8 @@ function exerciseEditor(workout, exercise, isNew) {
       commit();
     },
   }, () => [
-    section('Name', textInput(draft, 'name', 'Name der Übung')),
+    section('Name', nameInput),
+    section('Piktogramm', [field('Bild', figureSelect), preview], 'Ein eigenes Video ersetzt das Piktogramm.'),
     section('Umfang', [circuits.length > 0 && field('Zirkel', circuitSelect), field('Einheit', unit), amounts, textInput(draft, 'note', 'Zusatz, z. B. je Seite')]),
     section('Ausführung', [textInput(draft, 'instructions', 'Beschreibung', true), textInput(draft, 'tip', 'Leichter oder schwerer', true)]),
   ]);
